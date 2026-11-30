@@ -9,6 +9,7 @@ Kullanım:
 
 Gerekenler: pip install requests
 """
+
 import argparse
 import csv
 import logging
@@ -77,8 +78,7 @@ def oturum_olustur():
 # ---------- Veritabanı ----------
 def db_hazirla(yol=DB_DOSYASI):
     con = sqlite3.connect(yol)
-    con.execute(
-        """CREATE TABLE IF NOT EXISTS fiyat (
+    con.execute("""CREATE TABLE IF NOT EXISTS fiyat (
             appid INTEGER,
             isim TEXT,
             tarih TEXT,
@@ -90,8 +90,7 @@ def db_hazirla(yol=DB_DOSYASI):
             durum TEXT,
             fiyat_tl REAL,
             UNIQUE(appid, tarih, bolge)
-        )"""
-    )
+        )""")
     con.commit()
     return con
 
@@ -134,19 +133,41 @@ def fiyat_cek(oturum, appid, cc):
 
     para = BOLGE_PARA.get(cc, "?")
     if data.get("is_free"):
-        return {"fiyat": 0.0, "normal": 0.0, "indirim": 0, "para": para, "durum": "Ücretsiz"}
+        return {
+            "fiyat": 0.0,
+            "normal": 0.0,
+            "indirim": 0,
+            "para": para,
+            "durum": "Ücretsiz",
+        }
 
     # Ücretsiz değil ama fiyat da yok (çıkmamış, satıştan kalkmış, bölgede yok...)
     # Fiyat=0 yazılır ama durum ayrı tutulur ki model eğitiminde ayıklayabilin.
-    return {"fiyat": 0.0, "normal": 0.0, "indirim": 0, "para": para, "durum": "Fiyat yok"}
+    return {
+        "fiyat": 0.0,
+        "normal": 0.0,
+        "indirim": 0,
+        "para": para,
+        "durum": "Fiyat yok",
+    }
 
 
 def kaydet(con, appid, isim, bugun, cc, k, kur):
     fiyat_tl = round(k["fiyat"] * kur, 2) if (kur and k["para"] == "USD") else None
     con.execute(
         "INSERT OR IGNORE INTO fiyat VALUES (?,?,?,?,?,?,?,?,?,?)",
-        (appid, isim, bugun, cc, k["fiyat"], k["normal"], k["indirim"],
-         k["para"], k["durum"], fiyat_tl),
+        (
+            appid,
+            isim,
+            bugun,
+            cc,
+            k["fiyat"],
+            k["normal"],
+            k["indirim"],
+            k["para"],
+            k["durum"],
+            fiyat_tl,
+        ),
     )
     con.commit()
 
@@ -171,10 +192,18 @@ def rapor_yaz(con, cc, limit=50):
     basliklar = ["Oyun", "Tarih", "Fiyat", "Normal", "İnd.%", "Para", "Durum", "TL"]
     tablo = [basliklar]
     for isim, tarih, fiyat, normal, ind, para, durum, tl in satirlar:
-        tablo.append([
-            (isim or "")[:28], tarih, f"{fiyat:.2f}", f"{normal:.2f}",
-            str(ind), para or "", durum or "", f"{tl:.2f}" if tl is not None else "-",
-        ])
+        tablo.append(
+            [
+                (isim or "")[:28],
+                tarih,
+                f"{fiyat:.2f}",
+                f"{normal:.2f}",
+                str(ind),
+                para or "",
+                durum or "",
+                f"{tl:.2f}" if tl is not None else "-",
+            ]
+        )
     genislik = [max(len(str(s[i])) for s in tablo) for i in range(len(basliklar))]
 
     def satir(s):
@@ -191,8 +220,12 @@ def rapor_yaz(con, cc, limit=50):
 # ---------- Ana akış ----------
 def main():
     ap = argparse.ArgumentParser(description="Steam günlük fiyat toplayıcı")
-    ap.add_argument("--rapor", action="store_true", help="toplama yapma, sadece rapor yaz")
-    ap.add_argument("--cc", default=VARSAYILAN_CC, help="mağaza bölgesi kodu (varsayılan: tr)")
+    ap.add_argument(
+        "--rapor", action="store_true", help="toplama yapma, sadece rapor yaz"
+    )
+    ap.add_argument(
+        "--cc", default=VARSAYILAN_CC, help="mağaza bölgesi kodu (varsayılan: tr)"
+    )
     ap.add_argument("--kur", type=float, default=None, help="USD->TL kuru (ör. 36.5)")
     a = ap.parse_args()
 
