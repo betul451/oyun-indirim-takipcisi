@@ -1,9 +1,9 @@
 
 from pathlib import Path
+
 import pandas as pd
 
 
-# Modelin kullanacağı özellik sütunları
 OZELLIKLER = [
     "mevcut_fiyat",
     "mevcut_indirim",
@@ -18,14 +18,15 @@ OZELLIKLER = [
     "haftanin_gunu"
 ]
 
-# Tahmin edilecek hedef sütun
 HEDEF = "hedef_indirim"
+TEST_ORANI = 0.20
+UFUK = 30
 
 
 def veriyi_yukle_ve_bol() -> tuple[
     pd.DataFrame, pd.DataFrame, pd.Series, pd.Series
 ]:
-    """Veriyi yükler, tarihe göre sıralar ve eğitim-test olarak ayırır."""
+    """Veriyi yükler, tarihe göre sıralar ve 30 günlük boşlukla ayırır."""
 
     dosya_yolu = (
         Path(__file__).resolve().parents[1]
@@ -36,26 +37,34 @@ def veriyi_yukle_ve_bol() -> tuple[
 
     veri = pd.read_csv(dosya_yolu)
 
-    # Tarih sütununu tarih tipine dönüştür
     veri["tarih"] = pd.to_datetime(veri["tarih"])
-
-    # Verileri eskiden yeniye sırala
     veri = veri.sort_values("tarih")
 
-    # Benzersiz tarihlere göre %80 eğitim, %20 test
     benzersiz_tarihler = sorted(veri["tarih"].unique())
 
-    bolme_noktasi = int(len(benzersiz_tarihler) * 0.80)
-    egitim_son_tarih = benzersiz_tarihler[bolme_noktasi]
+    bolme_noktasi = int(
+        len(benzersiz_tarihler) * (1 - TEST_ORANI)
+    )
 
-    egitim_verisi = veri[veri["tarih"] < egitim_son_tarih]
-    test_verisi = veri[veri["tarih"] >= egitim_son_tarih]
+    test_baslangic_tarihi = pd.Timestamp(
+        benzersiz_tarihler[bolme_noktasi]
+    )
 
-    # X: Modelin öğreneceği özellikler
+    egitim_son_tarih = (
+        test_baslangic_tarihi - pd.Timedelta(days=UFUK)
+    )
+
+    egitim_verisi = veri[
+        veri["tarih"] < egitim_son_tarih
+    ]
+
+    test_verisi = veri[
+        veri["tarih"] >= test_baslangic_tarihi
+    ]
+
     X_egitim = egitim_verisi[OZELLIKLER]
     X_test = test_verisi[OZELLIKLER]
 
-    # y: Modelin tahmin edeceği hedef
     y_egitim = egitim_verisi[HEDEF]
     y_test = test_verisi[HEDEF]
 
@@ -63,13 +72,18 @@ def veriyi_yukle_ve_bol() -> tuple[
 
 
 if __name__ == "__main__":
-
-    X_egitim, X_test, y_egitim, y_test = veriyi_yukle_ve_bol()
+    X_egitim, X_test, y_egitim, y_test = (
+        veriyi_yukle_ve_bol()
+    )
 
     print("Eğitim özellikleri:", X_egitim.shape)
     print("Test özellikleri:", X_test.shape)
-
     print("Eğitim hedefleri:", y_egitim.shape)
     print("Test hedefleri:", y_test.shape)
-
     print("Özellik sayısı:", len(OZELLIKLER))
+
+    print("\nEğitim hedef dağılımı:")
+    print(y_egitim.value_counts())
+
+    print("\nTest hedef dağılımı:")
+    print(y_test.value_counts())
