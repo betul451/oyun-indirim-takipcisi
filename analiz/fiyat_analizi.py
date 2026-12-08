@@ -1,128 +1,116 @@
-import os
+"""Steam Türkiye mağazasının günlük fiyat grafiklerini oluşturur."""
+
+import logging
 import sqlite3
-import pandas as pd
+from pathlib import Path
+
 import matplotlib.pyplot as plt
-import seaborn as sns
+import pandas as pd
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
 
-# 1. READ-ONLY VERİTABANI BAĞLANTISI
-script_dir = os.path.dirname(os.path.abspath(__file__))
-repo_dir = os.path.dirname(script_dir)
-db_path = os.path.join(repo_dir, "steam-fiyat", "steam_fiyat_v2.db")
+from analiz.veri_okuyucu import tum_fiyatlar
 
-db_path_uri = db_path.replace("\\", "/")
-uri = f"file:///{db_path_uri}?mode=ro"
+GRAFIK_KLASORU = Path(__file__).resolve().parent / "grafikler"
+STEAM_MAVI = "#66c0f4"
 
-grafik_klasoru = os.path.join(script_dir, "grafikler")
-os.makedirs(grafik_klasoru, exist_ok=True)
 
-try:
-    conn = sqlite3.connect(uri, uri=True)
-    print("Veritabanına salt okunur modda bağlanıldı.")
+def grafik_ac(baslik: str, x_etiket: str, y_etiket: str) -> tuple[Figure, Axes]:
+    """Ortak Steam temasına sahip bir grafik hazırlar."""
+    fig, ax = plt.subplots(figsize=(10, 5), facecolor="#171a21")
+    ax.set_facecolor("#1b2838")
+    ax.set_title(baslik, color="white", fontweight="bold")
+    ax.set_xlabel(x_etiket, color="#c7d5e0")
+    ax.set_ylabel(y_etiket, color="#c7d5e0")
+    ax.grid(True, linestyle="--", alpha=0.2)
+    return fig, ax
 
-    # Tüm veri setini çek
-    query = "SELECT appid, isim, tarih, fiyat, normal_fiyat, indirim_yuzde, durum FROM fiyat"
-    df = pd.read_sql_query(query, conn)
-    df['tarih'] = pd.to_datetime(df['tarih'])
-    df_ucretli = df[df['durum'] == 'Ücretli'].copy()
 
-    # --- STEAM KARANLIK TEMA AYARLARI ---
-    plt.style.use('dark_background')
-    steam_mavi = "#66c0f4"
-    steam_arkaplan = "#171a21"
-    steam_panel = "#1b2838"
+def grafik_kaydet(fig: Figure, dosya_adi: str) -> None:
+    """Grafiği PNG olarak kaydeder ve bellekteki figürü kapatır."""
+    try:
+        fig.tight_layout()
+        fig.savefig(GRAFIK_KLASORU / dosya_adi, dpi=300)
+    finally:
+        plt.close(fig)
 
-    # =========================================================================
-    # GRAFİK 1 (Hafta 1-2): Zaman İçindeki Fiyat Değişimi
-    # =========================================================================
-    top_oyunlar = df_ucretli['isim'].value_counts().head(5).index
-    df_top = df_ucretli[df_ucretli['isim'].isin(top_oyunlar)]
 
-    fig, ax = plt.subplots(figsize=(10, 5), facecolor=steam_arkaplan)
-    ax.set_facecolor(steam_panel)
-    sns.lineplot(data=df_top, x='tarih', y='fiyat', hue='isim', marker='o', palette="Set2", ax=ax)
-    ax.set_title("Hafta 1-2: Örnek Oyunların Fiyat Değişimi", color='#ffffff', fontsize=12, fontweight='bold')
-    ax.set_xlabel("Tarih", color='#c7d5e0')
-    ax.set_ylabel("Fiyat (USD)", color='#c7d5e0')
-    ax.grid(True, linestyle='--', alpha=0.2)
-    ax.legend(title="Oyunlar", bbox_to_anchor=(1.02, 1), loc='upper left')
-    plt.tight_layout()
-    plt.savefig(os.path.join(grafik_klasoru, "1_fiyat_degisimi.png"), dpi=300)
-    plt.close()
+def fiyat_grafigi(veri: pd.DataFrame) -> None:
+    """En çok kaydı olan beş oyunun fiyat geçmişini çizer."""
+    fig, ax = grafik_ac("Örnek oyunların fiyat geçmişi", "Tarih", "Fiyat (USD)")
+    appidler = veri["appid"].value_counts().head(5).index
+    for appid in appidler:
+        oyun = veri[veri["appid"] == appid].sort_values("tarih")
+        isim = oyun["isim"].iloc[-1]
+        ax.plot(oyun["tarih"], oyun["fiyat"], label=f"{isim} ({appid})")
+    if len(appidler):
+        ax.legend(fontsize=8)
+    fig.autofmt_xdate()
+    grafik_kaydet(fig, "1_fiyat_degisimi.png")
 
-    # =========================================================================
-    # GRAFİK 2 (Hafta 3-4): İndirim Yüzdesi Dağılımı (Histogram)
-    # =========================================================================
-    # Sadece indirimde olan (indirim_yuzde > 0) günleri çekiyoruz
-    indirimli_veriler = df_ucretli[df_ucretli['indirim_yuzde'] > 0]
 
-    fig, ax = plt.subplots(figsize=(9, 5), facecolor=steam_arkaplan)
-    ax.set_facecolor(steam_panel)
-    
-    if not indirimli_veriler.empty:
-        sns.histplot(indirimli_veriler['indirim_yuzde'], bins=10, kde=True, color=steam_mavi, ax=ax)
-        ax.set_title("Hafta 3-4: İndirim Yüzdesi Dağılımı", color='#ffffff', fontsize=12, fontweight='bold')
-        ax.set_xlabel("İndirim Oranı (%)", color='#c7d5e0')
-        ax.set_ylabel("Gözlemlenen İndirim Sayısı", color='#c7d5e0')
+def indirim_dagilimi(indirimli: pd.DataFrame) -> None:
+    """İndirimli günlük kayıtların yüzde dağılımını çizer."""
+    fig, ax = grafik_ac("İndirim yüzdesi dağılımı", "İndirim (%)", "Günlük kayıt sayısı")
+    if indirimli.empty:
+        ax.text(0.5, 0.5, "İndirimli kayıt yok", transform=ax.transAxes, ha="center")
     else:
-        ax.text(0.5, 0.5, "Henüz indirimli kayıt yok", ha='center', va='center', color='#ffffff')
-        ax.set_title("Hafta 3-4: İndirim Yüzdesi Dağılımı", color='#ffffff')
+        ax.hist(indirimli["indirim_yuzde"], bins=range(0, 111, 10), color=STEAM_MAVI)
+    grafik_kaydet(fig, "2_indirim_yuzdesi_dagilimi.png")
 
-    ax.grid(True, linestyle='--', alpha=0.2)
-    plt.tight_layout()
-    plt.savefig(os.path.join(grafik_klasoru, "2_indirim_yuzdesi_dagilimi.png"), dpi=300)
-    plt.close()
 
-    # =========================================================================
-    # GRAFİK 3 (Hafta 3-4): Oyunların İndirime Girme Sıklığı
-    # =========================================================================
-    # Hangi oyun kaç gün indirime girmiş?
-    indirim_sikligi = indirimli_veriler['isim'].value_counts().head(8)
-
-    fig, ax = plt.subplots(figsize=(10, 5), facecolor=steam_arkaplan)
-    ax.set_facecolor(steam_panel)
-
-    if not indirim_sikligi.empty:
-        sns.barplot(x=indirim_sikligi.values, y=indirim_sikligi.index, palette="Blues_r", ax=ax)
-        ax.set_title("Hafta 3-4: En Çok İndirime Giren Oyunlar (İndirim Sıklığı)", color='#ffffff', fontsize=12, fontweight='bold')
-        ax.set_xlabel("İndirimde Geçirilen Gün Sayısı", color='#c7d5e0')
-        ax.set_ylabel("Oyun Adı", color='#c7d5e0')
+def indirim_gunleri(indirimli: pd.DataFrame) -> None:
+    """En fazla indirimli gün kaydı bulunan sekiz oyunu çizer."""
+    fig, ax = grafik_ac("En çok indirimde kalan oyunlar", "İndirimli gün sayısı", "Oyun")
+    gunler = indirimli.groupby("appid")["tarih"].nunique().nlargest(8).sort_values()
+    isimler = indirimli.groupby("appid")["isim"].last()
+    if gunler.empty:
+        ax.text(0.5, 0.5, "İndirimli kayıt yok", transform=ax.transAxes, ha="center")
     else:
-        ax.text(0.5, 0.5, "Henüz indirim verisi tespit edilmedi", ha='center', va='center', color='#ffffff')
-        ax.set_title("Hafta 3-4: İndirim Sıklığı", color='#ffffff')
+        etiketler = [f"{isimler.loc[i]} ({i})" for i in gunler.index]
+        ax.barh(etiketler, gunler.values, color=STEAM_MAVI)
+    grafik_kaydet(fig, "3_indirim_sikligi.png")
 
-    ax.grid(True, linestyle='--', alpha=0.2)
-    plt.tight_layout()
-    plt.savefig(os.path.join(grafik_klasoru, "3_indirim_sikligi.png"), dpi=300)
-    plt.close()
 
-    # =========================================================================
-    # GRAFİK 4 (Hafta 3-4): Aylık/Mevsimsel İndirim Yoğunluğu
-    # =========================================================================
-    df_ucretli['ay_yil'] = df_ucretli['tarih'].dt.strftime('%Y-%m')
-    aylik_indirim = df_ucretli[df_ucretli['indirim_yuzde'] > 0]['ay_yil'].value_counts().sort_index()
-
-    fig, ax = plt.subplots(figsize=(10, 5), facecolor=steam_arkaplan)
-    ax.set_facecolor(steam_panel)
-
-    if not aylik_indirim.empty:
-        sns.barplot(x=aylik_indirim.index, y=aylik_indirim.values, color='#4ebd6e', ax=ax)
-        ax.set_title("Hafta 3-4: Aylara Göre İndirim Yoğunluğu (Mevsimsel Trend)", color='#ffffff', fontsize=12, fontweight='bold')
-        ax.set_xlabel("Yıl - Ay", color='#c7d5e0')
-        ax.set_ylabel("Toplam İndirim Olayı", color='#c7d5e0')
-        plt.xticks(rotation=45)
+def aylik_indirimler(indirimli: pd.DataFrame) -> None:
+    """Aylara göre indirimli günlük kayıt sayısını çizer."""
+    fig, ax = grafik_ac("Aylık indirim yoğunluğu", "Yıl - Ay", "İndirimli kayıt sayısı")
+    aylik = indirimli["tarih"].dt.strftime("%Y-%m").value_counts().sort_index()
+    if aylik.empty:
+        ax.text(0.5, 0.5, "İndirimli kayıt yok", transform=ax.transAxes, ha="center")
     else:
-        ax.text(0.5, 0.5, "Henüz aylık indirim verisi birikmedi", ha='center', va='center', color='#ffffff')
-        ax.set_title("Hafta 3-4: Mevsimsel İndirim Trendi", color='#ffffff')
+        ax.bar(aylik.index, aylik.values, color="#4ebd6e")
+    grafik_kaydet(fig, "4_mevsimsel_indirimler.png")
 
-    ax.grid(True, linestyle='--', alpha=0.2)
-    plt.tight_layout()
-    plt.savefig(os.path.join(grafik_klasoru, "4_mevsimsel_indirimler.png"), dpi=300)
-    plt.close()
 
-    print("Hafta 3-4 EDA analizleri tamamlandı! Tüm grafikler 'analiz/grafikler/' klasörüne kaydedildi.")
+def main() -> int:
+    """Veriyi okuyup dört grafiği oluşturur."""
+    try:
+        veri = tum_fiyatlar()
+        veri = veri.loc[
+            veri["durum"].eq("Ücretli")
+            & veri["tarih"].notna()
+            & veri["fiyat"].ge(0)
+            & veri["normal_fiyat"].gt(0)
+            & veri["indirim_yuzde"].between(0, 100)
+        ].copy()
+        if veri.empty:
+            logging.warning("Analiz için geçerli ücretli kayıt bulunamadı.")
+            return 1
+        GRAFIK_KLASORU.mkdir(parents=True, exist_ok=True)
+        indirimli = veri.loc[veri["indirim_yuzde"] > 0]
+        with plt.style.context("dark_background"):
+            fiyat_grafigi(veri)
+            indirim_dagilimi(indirimli)
+            indirim_gunleri(indirimli)
+            aylik_indirimler(indirimli)
+        print(f"Analiz tamamlandı: {len(veri)} geçerli ücretli kayıt.")
+        print(f"4 grafik kaydedildi: {GRAFIK_KLASORU}")
+        return 0
+    except (OSError, sqlite3.Error, pd.errors.DatabaseError, ValueError) as hata:
+        logging.error("Analiz tamamlanamadı: %s", hata)
+        return 1
 
-except Exception as e:
-    print("Hata oluştu:", e)
-finally:
-    if 'conn' in locals():
-        conn.close()
+
+if __name__ == "__main__":
+    raise SystemExit(main())
