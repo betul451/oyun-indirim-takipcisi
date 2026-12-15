@@ -20,13 +20,12 @@ OZELLIKLER = [
 
 HEDEF = "hedef_indirim"
 TEST_ORANI = 0.20
+DOGRULAMA_ORANI = 0.20
 UFUK = 30
 
 
-def veriyi_yukle_ve_bol() -> tuple[
-    pd.DataFrame, pd.DataFrame, pd.Series, pd.Series
-]:
-    """Veriyi yükler, tarihe göre sıralar ve 30 günlük boşlukla ayırır."""
+def veri_dosyasini_yukle() -> pd.DataFrame:
+    """Özellik verisini yükler ve tarihe göre sıralar."""
 
     dosya_yolu = (
         Path(__file__).resolve().parents[1]
@@ -36,54 +35,124 @@ def veriyi_yukle_ve_bol() -> tuple[
     )
 
     veri = pd.read_csv(dosya_yolu)
-
     veri["tarih"] = pd.to_datetime(veri["tarih"])
-    veri = veri.sort_values("tarih")
 
-    benzersiz_tarihler = sorted(veri["tarih"].unique())
+    return veri.sort_values("tarih")
+
+
+def veriyi_yukle_ve_bol() -> tuple[
+    pd.DataFrame, pd.DataFrame, pd.Series, pd.Series
+]:
+    """Veriyi kronolojik olarak eğitim ve test kümelerine ayırır."""
+
+    veri = veri_dosyasini_yukle()
+
+    tarihler = sorted(veri["tarih"].unique())
 
     bolme_noktasi = int(
-        len(benzersiz_tarihler) * (1 - TEST_ORANI)
+        len(tarihler) * (1 - TEST_ORANI)
     )
 
-    test_baslangic_tarihi = pd.Timestamp(
-        benzersiz_tarihler[bolme_noktasi]
+    test_baslangic = pd.Timestamp(tarihler[bolme_noktasi])
+    egitim_son = test_baslangic - pd.Timedelta(days=UFUK)
+
+    egitim = veri[veri["tarih"] < egitim_son]
+    test = veri[veri["tarih"] >= test_baslangic]
+
+    return (
+        egitim[OZELLIKLER],
+        test[OZELLIKLER],
+        egitim[HEDEF],
+        test[HEDEF]
     )
 
-    egitim_son_tarih = (
-        test_baslangic_tarihi - pd.Timedelta(days=UFUK)
+
+def veriyi_egitim_dogrulama_test_olarak_bol() -> tuple[
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.Series,
+    pd.Series,
+    pd.Series
+]:
+    """Veriyi kronolojik olarak eğitim, doğrulama ve test kümelerine ayırır."""
+
+    veri = veri_dosyasini_yukle()
+
+    tarihler = sorted(veri["tarih"].unique())
+
+    # Önce son %20'lik test bölümünü ayır.
+    test_noktasi = int(
+        len(tarihler) * (1 - TEST_ORANI)
     )
 
-    egitim_verisi = veri[
-        veri["tarih"] < egitim_son_tarih
+    test_baslangic = pd.Timestamp(tarihler[test_noktasi])
+
+    # Test başlangıcından önce 30 günlük boşluk bırak.
+    egitim_dogrulama = veri[
+        veri["tarih"] < test_baslangic - pd.Timedelta(days=UFUK)
     ]
 
-    test_verisi = veri[
-        veri["tarih"] >= test_baslangic_tarihi
+    egitim_tarihleri = sorted(
+        egitim_dogrulama["tarih"].unique()
+    )
+
+    # Eğitim ve doğrulama kümelerini ayır.
+    dogrulama_noktasi = int(
+        len(egitim_tarihleri) * (1 - DOGRULAMA_ORANI)
+    )
+
+    dogrulama_baslangic = pd.Timestamp(
+        egitim_tarihleri[dogrulama_noktasi]
+    )
+
+    # Doğrulama başlangıcından önce de 30 günlük boşluk bırak.
+    egitim_son = (
+        dogrulama_baslangic - pd.Timedelta(days=UFUK)
+    )
+
+    egitim = egitim_dogrulama[
+        egitim_dogrulama["tarih"] < egitim_son
     ]
 
-    X_egitim = egitim_verisi[OZELLIKLER]
-    X_test = test_verisi[OZELLIKLER]
+    dogrulama = egitim_dogrulama[
+        egitim_dogrulama["tarih"] >= dogrulama_baslangic
+    ]
 
-    y_egitim = egitim_verisi[HEDEF]
-    y_test = test_verisi[HEDEF]
+    test = veri[
+        veri["tarih"] >= test_baslangic
+    ]
 
-    return X_egitim, X_test, y_egitim, y_test
+    return (
+        egitim[OZELLIKLER],
+        dogrulama[OZELLIKLER],
+        test[OZELLIKLER],
+        egitim[HEDEF],
+        dogrulama[HEDEF],
+        test[HEDEF]
+    )
 
 
 if __name__ == "__main__":
-    X_egitim, X_test, y_egitim, y_test = (
-        veriyi_yukle_ve_bol()
-    )
+    X_egitim, X_test, y_egitim, y_test = veriyi_yukle_ve_bol()
 
     print("Eğitim özellikleri:", X_egitim.shape)
     print("Test özellikleri:", X_test.shape)
     print("Eğitim hedefleri:", y_egitim.shape)
     print("Test hedefleri:", y_test.shape)
-    print("Özellik sayısı:", len(OZELLIKLER))
+
+    sonuc = veriyi_egitim_dogrulama_test_olarak_bol()
+
+    print("\nEĞİTİM - DOĞRULAMA - TEST DAĞILIMI")
+    print("Eğitim:", sonuc[0].shape)
+    print("Doğrulama:", sonuc[1].shape)
+    print("Test:", sonuc[2].shape)
 
     print("\nEğitim hedef dağılımı:")
-    print(y_egitim.value_counts())
+    print(sonuc[3].value_counts())
+
+    print("\nDoğrulama hedef dağılımı:")
+    print(sonuc[4].value_counts())
 
     print("\nTest hedef dağılımı:")
-    print(y_test.value_counts())
+    print(sonuc[5].value_counts())
