@@ -4,7 +4,7 @@ from sklearn.metrics import (
     classification_report,
 )
 
-from veri_hazirlama import veriyi_yukle_ve_bol
+from model.veri_hazirlama import veriyi_yukle_ve_bol
 
 
 def baseline_degerlendir():
