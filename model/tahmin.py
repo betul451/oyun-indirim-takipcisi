@@ -1,44 +1,76 @@
+
 from pathlib import Path
 
 import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
 
-from model.veri_hazirlama import veriyi_yukle_ve_bol
-
-
-VERI_YOLU = (
-    Path(__file__).resolve().parents[1]
-    / "steam-fiyat"
-    / "veri"
-    / "ozellikler.csv"
+from model.veri_hazirlama import (
+    OZELLIKLER,
+    veri_dosyasini_yukle,
+    veriyi_egitim_dogrulama_test_olarak_bol
 )
 
 
-def tahmin(appid: int) -> tuple[str, float]:
-    """Oyun için geçici Al/Bekle önerisi ve güven oranı döndürür."""
+ESIK = 0.60
 
-    veri = pd.read_csv(VERI_YOLU)
+
+def tahmin(appid: int) -> tuple[str, float]:
+    """
+    Oyun için Random Forest ile Al/Bekle önerisi
+    ve tahmin olasılığını döndürür.
+    """
+
+    veri = veri_dosyasini_yukle()
 
     oyun = veri[veri["appid"] == appid]
 
     if oyun.empty:
-        raise ValueError(f"{appid} appid değerine sahip oyun bulunamadı.")
+        raise ValueError(
+            f"{appid} appid değerine sahip oyun bulunamadı."
+        )
 
-    # Model yalnızca eğitim dönemindeki veriden öğrenir.
-    
+    # Oyunun en güncel kaydını al.
+    oyun = oyun.sort_values("tarih").iloc[[-1]]
 
-    _, _, y_egitim, _ = veriyi_yukle_ve_bol()
+    (
+        X_egitim, X_dogrulama, X_test,
+        y_egitim, y_dogrulama, y_test
+    ) = veriyi_egitim_dogrulama_test_olarak_bol()
 
-    sinif_oranlari = y_egitim.value_counts(normalize=True)
-    tahmin_sinifi = int(sinif_oranlari.idxmax())
-    guven = float(sinif_oranlari.max())
+    # Random Forest modelini eğit.
+    model = RandomForestClassifier(
+        n_estimators=300,
+        class_weight="balanced",
+        random_state=42,
+        n_jobs=-1
+    )
 
-    oneriler = {
-        0: "Al",
-        1: "Bekle"
-    }
+    model.fit(X_egitim, y_egitim)
 
-    return oneriler[tahmin_sinifi], guven
+    # Bekle (1) olasılığını hesapla.
+    olasilik_bekle = model.predict_proba(
+        oyun[OZELLIKLER]
+    )[0][list(model.classes_).index(1)]
+
+    # 0.60 eşiğine göre karar ver.
+    if olasilik_bekle >= ESIK:
+        onerilen_karar = "Bekle"
+        guven = float(olasilik_bekle)
+    else:
+        onerilen_karar = "Al"
+        guven = float(1 - olasilik_bekle)
+
+    return onerilen_karar, guven
 
 
 if __name__ == "__main__":
-    print(tahmin(1245620))
+    try:
+        karar, guven = tahmin(1245620)
+
+        print("OYUN İNDİRİM TAHMİNİ")
+        print("-" * 35)
+        print("Öneri:", karar)
+        print(f"Tahmin olasılığı: %{guven * 100:.2f}")
+
+    except ValueError as hata:
+        print(hata)
